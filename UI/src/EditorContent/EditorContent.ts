@@ -96,6 +96,14 @@ class EditorContent extends CtrlBase {
       { apiName: "setContent", skipDOMSelection: true },
     );
     fillCodeBlocks(this.editor, blocks);
+    // 整篇替换时 skipDOMSelection 不让 rooster 同步选区：模型/DOM 两边可能都没有插入点。
+    // 随后粘贴时 mergeModel 找不到 SelectionMarker，会把内容整个丢掉（切到空文章后 Ctrl+V 没反应）。
+    // 显式把光标放到正文末尾，让选区缓存与 DOM 对齐，再聚焦编辑器。
+    const range = this.editor.getDocument().createRange();
+    range.selectNodeContents(this.dom);
+    range.collapse(false);
+    this.editor.setDOMSelection({ type: "range", range, isReverted: false });
+    this.editor.focus();
   }
 }
 

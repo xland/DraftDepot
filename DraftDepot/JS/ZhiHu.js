@@ -111,14 +111,63 @@ function uploadImage(file) {
 // 服务端还会再清洗一遍，编辑期侥幸留在 DOM 上的样式同样留不到最终页面。
 // 结论：这条链路能带过去的只有"它的语义结构"（p / h2 / blockquote / ul / b / 代码块…），没有自定义 CSS，
 // 着色与排版交给它。微信那条链路正好相反——它不吃 class 只吃内联 style，见 JS/WeiXin.js。
+//
+// 相邻段落合成一个块：主编辑器给的是 rooster 的产物，正文每一行（文字或图片）各占一个 <div>。
+// 把这些 div 粘进知乎，行与行之间会凭空多出一个空行（用户实测）。根因在知乎那侧的粘贴处理器，
+// 改 <p> 没用（Draft.js 把 div 和 p 都当 unstyled）。这里的办法是把根下连续的 div 合成一个 <div>，
+// 行与行之间改用 <br>：Draft.js 只认到一块，块内的 <br> 就是那个唯一的换行，空行便不复存在。
+// 用户主动留的空行（<div><br></div>）合并后变成两个连续 <br>，仍是一个空行，不会丢。
+// 只合并根下的直接子 div：blockquote / li 里的 div 是块的内含段落，合并会拆掉容器结构；
+// h2 / pre / ul / blockquote 这些有独立语义的块也不参与合并。
 
-/** 原始正文 → 知乎编辑器认的那一版（只给代码块标语言） */
+/** 把根下连续的 div 合成一个块，中间用 <br> 分隔 */
+function mergeAdjacentDivs(root) {
+  const children = Array.from(root.childNodes);
+  let i = 0;
+  while (i < children.length) {
+    const node = children[i];
+    if (node.nodeType !== Node.ELEMENT_NODE || node.tagName !== "DIV") {
+      i++;
+      continue;
+    }
+    const run = [];
+    while (
+      i < children.length &&
+      children[i].nodeType === Node.ELEMENT_NODE &&
+      children[i].tagName === "DIV"
+    ) {
+      run.push(children[i]);
+      i++;
+    }
+    if (run.length <= 1) continue;
+    const merged = document.createElement("div");
+    for (const attr of Array.from(run[0].attributes)) merged.setAttribute(attr.name, attr.value);
+    for (let j = 0; j < run.length; j++) {
+      if (j > 0) merged.appendChild(document.createElement("br"));
+      // 各段原有的样式（如 color）收进 span，别在合并时丢掉
+      const style = run[j].getAttribute("style");
+      if (style) {
+        const span = document.createElement("span");
+        span.setAttribute("style", style);
+        while (run[j].firstChild) span.appendChild(run[j].firstChild);
+        merged.appendChild(span);
+      } else {
+        while (run[j].firstChild) merged.appendChild(run[j].firstChild);
+      }
+    }
+    run[0].replaceWith(merged);
+    for (let j = 1; j < run.length; j++) run[j].remove();
+  }
+}
+
+/** 原始正文 → 知乎编辑器认的那一版（代码块标语言 + 相邻段落合成一个块） */
 function forZhiHu(html) {
   const root = DDContent.parse(html);
   DDContent.eachCode(root, function (codeEl, lang) {
     codeEl.classList.add("language-" + lang);
     codeEl.removeAttribute("data-lang");
   });
+  mergeAdjacentDivs(root);
   return root.innerHTML;
 }
 
